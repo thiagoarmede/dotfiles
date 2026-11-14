@@ -21,6 +21,7 @@ NAMED_FILES = {
     "home/.codex/AGENTS.md": "Codex instructions (AGENTS.md)",
     "codex/config.toml": "Codex settings",
     "home/Library/Application Support/com.mitchellh.ghostty/config": "Ghostty settings",
+    "t3/settings.json": "T3 Code theme choice",
 }
 IGNORED_FILES = {"home/.agents/.skill-lock.json"}
 SKILL_PATH = re.compile(r"^home/\.(?:agents|claude|codex)/skills/([^/]+)")
@@ -49,6 +50,8 @@ def label(path):
     skill = SKILL_PATH.match(path)
     if skill:
         return f"skill {skill.group(1)}"
+    if path.startswith("home/.t3/userdata/themes/"):
+        return f"T3 Code theme {theme_name(path)}"
     if path.startswith("home/.claude/output-styles/"):
         return f"Claude output style {Path(path).stem}"
     if path.startswith("home/.config/bash/fastline/"):
@@ -60,6 +63,14 @@ def label(path):
     if path.startswith(("bin/", "lib/")):
         return "dot command"
     return path
+
+
+def theme_name(path):
+    file = REPO / path
+    try:
+        return json.loads(file.read_text())["name"]
+    except (OSError, ValueError, KeyError):
+        return Path(path).stem
 
 
 class Comparison:

@@ -224,6 +224,15 @@ ask_for_mcp_secrets() {
   done <<<"$missing"
 }
 
+step_t3_theme() {
+  agent_config t3-restore
+  if [[ -s $STEP_NOTES_FILE ]]; then
+    step_title "Applied your T3 Code theme"
+  else
+    step_title "T3 Code theme is up to date"
+  fi
+}
+
 step_mcp_servers() {
   agent_config mcp-restore
   if grep -q '^+' "$STEP_NOTES_FILE" 2>/dev/null; then
@@ -287,6 +296,7 @@ step_save_local_changes() {
   reconcile home >/dev/null
   agent_config codex-capture
   agent_config mcp-capture
+  agent_config t3-capture
   packages_changed_since_last_dump && brew bundle dump --force --file="$DOT_REPO/Brewfile"
   git_repo add -A
   refuse_secrets
@@ -327,6 +337,7 @@ step_apply_here() {
   output=$(reconcile home)
   grep '^linked ' <<<"$output" | sed 's/^linked /+ Linked ~\//' | notes_from >/dev/null || true
   STEP_NOTES_FILE='' agent_config codex-restore
+  agent_config t3-restore
   agent_config mcp-restore
   make -s -C "$FASTLINE_DIR"
   step_title "Applied them on this machine"
@@ -354,6 +365,7 @@ cmd_install() {
   ui_step "Installing Claude Code" step_claude_code || true
   ui_step "Linking files into your home folder" step_link repo
   ui_step "Applying Codex settings" step_codex_settings
+  ui_step "Applying your T3 Code theme" step_t3_theme
   ask_for_mcp_secrets
   ui_step "Adding MCP servers" step_mcp_servers || true
   ui_step "Building fastline" step_fastline || true

@@ -28,6 +28,8 @@ cask "ghostty"
 cask "anomalyco/tap/hex", trusted: true
 # Open-source application manager and system cleaner
 cask "puremac"
+# Minimal GUI for AI code agents
+cask "t3-code@nightly"
 # Tool to invert scroll direction for physical scroll wheels
 cask "unnaturalscrollwheels"
 npm "agent-browser"

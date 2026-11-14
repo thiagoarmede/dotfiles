@@ -1,6 +1,6 @@
 ---
 name: dotfiles
-description: Sync, inspect, or extend the user's dotfiles repo, which holds their bash setup, Claude Code and Codex settings, agent instructions, skills, and MCP servers. Use when the user asks to save, sync, back up, update, or restore their dotfiles or agent configuration, set up a new machine, or start syncing another config file.
+description: Sync, inspect, or extend the user's dotfiles repo, which holds their bash setup, Claude Code and Codex settings, T3 Code themes, agent instructions, skills, and MCP servers. Use when the user asks to save, sync, back up, update, or restore their dotfiles or agent configuration, set up a new machine, or start syncing another config file.
 ---
 
 # Dotfiles

@@ -9,3 +9,4 @@
 .agents/skills
 .agents/.skill-lock.json
 Library/Application Support/com.mitchellh.ghostty/config
+.t3/userdata/themes

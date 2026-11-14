@@ -10,6 +10,9 @@ and header value is stored in the repo as a ${DOT_...} placeholder; the real val
 lives in ~/.config/dotfiles/secrets.env, which is never committed. Capturing merges
 into the repo (a server missing on this machine is not deleted); restoring adds the
 servers this machine lacks, skipping any whose secrets are not set yet.
+t3-*: the T3 Code theme choice in ~/.t3/userdata/settings.json <-> t3/settings.json.
+The rest of that file stays local. The themes themselves are a tracked folder.
+
 mcp-missing: print "VARIABLE<TAB>server<TAB>what" for each secret mcp-restore lacks.
 secret-set VARIABLE: store the value read from stdin in the secrets file.
 
@@ -23,6 +26,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -32,6 +36,11 @@ CODEX_LOCAL = HOME / ".codex" / "config.toml"
 CODEX_REPO = REPO / "codex" / "config.toml"
 MACHINE_TABLES = re.compile(r"^\[(projects|marketplaces)[.\]]")
 MACHINE_KEYS = {"microphoneInputDeviceId"}
+
+T3_LOCAL = HOME / ".t3" / "userdata" / "settings.json"
+T3_REPO = REPO / "t3" / "settings.json"
+T3_THEMES = HOME / ".t3" / "userdata" / "themes"
+T3_SHARED_KEYS = ("defaultTheme",)
 
 CLAUDE_STATE = HOME / ".claude.json"
 MCP_REPO = REPO / "claude" / "mcp-servers.json"
@@ -109,6 +118,35 @@ def codex_restore():
     merged.extend((header, lines) for header, lines in local if is_machine_table(header))
     if write_if_changed(CODEX_LOCAL, join_tables(merged), mode=0o600):
         note("~ Updated Codex settings")
+
+
+def read_json(path):
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def theme_name(theme_id):
+    theme = T3_THEMES / f"{theme_id}.json"
+    return read_json(theme).get("name", theme_id) if theme.exists() else theme_id
+
+
+def t3_capture():
+    local = read_json(T3_LOCAL)
+    shared = {key: local[key] for key in T3_SHARED_KEYS if key in local}
+    if shared:
+        write_if_changed(T3_REPO, json.dumps(shared, indent=2, sort_keys=True) + "\n")
+
+
+def t3_restore():
+    shared = read_json(T3_REPO)
+    local = read_json(T3_LOCAL)
+    changes = {key: value for key, value in shared.items() if local.get(key) != value}
+    if not changes:
+        return
+    local.update(changes)
+    if "defaultTheme" in changes:
+        local["defaultThemeSetAt"] = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        note(f"~ Switched to {theme_name(changes['defaultTheme'])}")
+    write_if_changed(T3_LOCAL, json.dumps(local, indent=2) + "\n")
 
 
 def read_secrets():
@@ -214,6 +252,8 @@ COMMANDS = {
     "mcp-capture": mcp_capture,
     "mcp-restore": mcp_restore,
     "mcp-missing": mcp_missing,
+    "t3-capture": t3_capture,
+    "t3-restore": t3_restore,
 }
 
 if __name__ == "__main__":
