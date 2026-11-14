@@ -1,0 +1,6 @@
+interface:
+  display_name: "Modo Escriba"
+  short_description: "Registra sessões e separa ideias de decisões no Google Docs"
+  default_prompt: "Use $modo-escriba para iniciar o modo escriba, explicar brevemente seu funcionamento e registrar esta discussão em silêncio. Ao encerrar o modo, receber confirmação de fim da chamada ou pedir um registro parcial, delegue a escrita no Google Docs a um subagente em paralelo, com data, horários, numeração, brainstorm separado de decisões e imagens-chave."
+policy:
+  allow_implicit_invocation: true

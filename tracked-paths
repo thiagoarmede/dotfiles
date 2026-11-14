@@ -1,0 +1,11 @@
+.bashrc
+.bash_profile
+.profile
+.config/bash
+.claude/CLAUDE.md
+.claude/settings.json
+.claude/output-styles
+.codex/AGENTS.md
+.agents/skills
+.agents/.skill-lock.json
+Library/Application Support/com.mitchellh.ghostty/config

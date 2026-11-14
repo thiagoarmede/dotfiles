@@ -1,0 +1,21 @@
+{
+  "blender": {
+    "args": [
+      "mcp-for-blender"
+    ],
+    "command": "uvx",
+    "env": {},
+    "type": "stdio"
+  },
+  "cloudflare": {
+    "type": "http",
+    "url": "https://mcp.cloudflare.com/mcp"
+  },
+  "pierre-finance": {
+    "headers": {
+      "Authorization": "${DOT_PIERRE_FINANCE_AUTHORIZATION}"
+    },
+    "type": "http",
+    "url": "https://pierre.finance/mcp"
+  }
+}
