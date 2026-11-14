@@ -8,15 +8,18 @@ SKILL_FOLDERS=(.claude/skills .codex/skills)
 LOCAL_ONLY_SKILLS=(synced)
 FASTLINE_DIR=$HOME_MIRROR/.config/bash/fastline
 HOMEBREW_BASH=/opt/homebrew/bin/bash
-INSTALLED_MARKER=$HOME/.local/state/dotfiles/installed
-BACKUP_DIR=$HOME/.local/state/dotfiles/backups/$(date +%Y%m%d-%H%M%S)
-AGENT_CONFIG=(python3 "$DOT_REPO/lib/agent_config.py")
+STATE_DIR=$HOME/.local/state/dotfiles
+INSTALLED_MARKER=$STATE_DIR/installed
+BACKUP_DIR=$STATE_DIR/backups/$(date +%Y%m%d-%H%M%S)
 SECRET_PATTERN='sk-(ant-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|[Bb]earer [A-Za-z0-9._~+/=-]{20,}'
 
-say() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
-warn() { printf '\033[1;33mwarning:\033[0m %s\n' "$*" >&2; }
-die() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+source "$DOT_REPO/lib/ui.bash"
+
 git_repo() { git -C "$DOT_REPO" "$@"; }
+agent_config() { python3 "$DOT_REPO/lib/agent_config.py" "$@"; }
+changes() { python3 "$DOT_REPO/lib/changes.py" "$@"; }
+host() { scutil --get ComputerName 2>/dev/null || hostname -s; }
+die() { ui_fail "$1"; shift; local line; for line in "$@"; do ui_line "$line"; done; exit 1; }
 
 usage() {
   cat <<EOF
@@ -24,9 +27,9 @@ Usage: dot <command>
 
   install [--no-brew]  Set up this machine from the repo: Homebrew packages, links,
                        agent settings, MCP servers, fastline, login shell.
-  sync [message]       Capture local changes, commit, pull other machines' changes,
+  sync [message]       Save this machine's changes, get the other machines' changes,
                        apply them here, and push.
-  status               Show uncommitted changes and paths that are not linked yet.
+  status               Show changes on this machine that are not synced yet.
   track <path>...      Start syncing a file or folder under \$HOME.
   build                Rebuild the fastline readline extension.
   path                 Print the repo location.
@@ -35,6 +38,7 @@ EOF
 
 exists() { [[ -e $1 || -L $1 ]]; }
 is_linked() { [[ -L $HOME/$1 && $(readlink "$HOME/$1") == "$HOME_MIRROR/$1" ]]; }
+same_link() { [[ -L $HOME/$1 && -L $HOME_MIRROR/$1 && $(readlink "$HOME/$1") == "$(readlink "$HOME_MIRROR/$1")" ]]; }
 
 tracked_paths() {
   local line
@@ -68,35 +72,30 @@ all_paths() {
 }
 
 link_into_home() {
-  local rel=$1
-  mkdir -p "$(dirname "$HOME/$rel")"
-  ln -s "$HOME_MIRROR/$rel" "$HOME/$rel"
-  echo "linked ~/$rel"
+  mkdir -p "$(dirname "$HOME/$1")"
+  ln -s "$HOME_MIRROR/$1" "$HOME/$1"
+  echo "linked $1"
 }
 
 back_up_home_copy() {
-  local rel=$1
-  mkdir -p "$(dirname "$BACKUP_DIR/$rel")"
-  mv "$HOME/$rel" "$BACKUP_DIR/$rel"
-  warn "moved the existing ~/$rel to $BACKUP_DIR/$rel"
+  mkdir -p "$(dirname "$BACKUP_DIR/$1")"
+  mv "$HOME/$1" "$BACKUP_DIR/$1"
+  echo "backed up $1"
 }
 
 capture_into_repo() {
   local rel=$1 home_copy=$HOME/$1 repo_copy=$HOME_MIRROR/$1
   mkdir -p "$(dirname "$repo_copy")"
   if [[ -L $home_copy ]]; then
-    local target
-    target=$(readlink "$home_copy")
-    [[ -L $repo_copy && $(readlink "$repo_copy") == "$target" ]] && return
+    same_link "$rel" && return
     rm -rf "$repo_copy"
-    ln -s "$target" "$repo_copy"
-    echo "recorded link ~/$rel -> $target"
-    return
+    ln -s "$(readlink "$home_copy")" "$repo_copy"
+  else
+    rm -rf "$repo_copy"
+    mv "$home_copy" "$repo_copy"
+    ln -s "$repo_copy" "$home_copy"
   fi
-  rm -rf "$repo_copy"
-  mv "$home_copy" "$repo_copy"
-  ln -s "$repo_copy" "$home_copy"
-  echo "captured ~/$rel"
+  echo "captured $rel"
 }
 
 reconcile() {
@@ -107,10 +106,9 @@ reconcile() {
       exists "$HOME/$rel" && capture_into_repo "$rel"
     elif ! exists "$HOME/$rel"; then
       link_into_home "$rel"
+    elif same_link "$rel"; then
+      continue
     elif [[ $preference == repo ]]; then
-      if [[ -L $HOME/$rel && -L $HOME_MIRROR/$rel && $(readlink "$HOME/$rel") == "$(readlink "$HOME_MIRROR/$rel")" ]]; then
-        continue
-      fi
       back_up_home_copy "$rel"
       link_into_home "$rel"
     else
@@ -119,24 +117,133 @@ reconcile() {
   done < <(all_paths)
 }
 
-ensure_command_line_tools() {
-  xcode-select -p >/dev/null 2>&1 && return
-  xcode-select --install || true
-  die "finish installing the Command Line Tools, then run 'dot install' again"
+plural() { if (($1 == 1)); then echo "$1 $2"; else echo "$1 ${3:-$2s}"; fi; }
+
+notes_from() {
+  local line
+  while IFS= read -r line; do
+    [[ -n $line ]] && step_note "$line"
+  done
+  [[ -s $STEP_NOTES_FILE ]] && wc -l <"$STEP_NOTES_FILE" | tr -d ' ' || echo 0
 }
 
-ensure_homebrew() {
-  if [[ ! -x /opt/homebrew/bin/brew ]]; then
-    say "Installing Homebrew"
-    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+login_shell() { dscl . -read "/Users/$USER" UserShell | awk '{print $2}'; }
+
+needs_admin() {
+  [[ ! -x /opt/homebrew/bin/brew ]] || ! grep -qx "$HOMEBREW_BASH" /etc/shells || [[ $(login_shell) != "$HOMEBREW_BASH" ]]
+}
+
+ensure_sudo() {
+  needs_admin || return 0
+  sudo -n true 2>/dev/null && return
+  ui_ask "Your Mac password, needed once for Homebrew and the login shell"
+  sudo -v -p "      Password: "
+  ui_ok "Administrator access"
+  while kill -0 $$ 2>/dev/null; do sudo -n true; sleep 50; done 2>/dev/null &
+}
+
+step_homebrew() {
+  if [[ -x /opt/homebrew/bin/brew ]]; then
+    step_title "Homebrew is installed"
+    return
   fi
-  eval "$(/opt/homebrew/bin/brew shellenv)"
+  NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+  step_title "Installed Homebrew and the Command Line Tools"
 }
 
-ensure_claude_code() {
-  command -v claude >/dev/null 2>&1 || [[ -x $HOME/.local/bin/claude ]] && return
-  say "Installing Claude Code"
+step_brew_bundle() {
+  local log=$STATE_DIR/brew-bundle.log
+  mkdir -p "$STATE_DIR"
+  brew bundle install --no-upgrade --file="$DOT_REPO/Brewfile" 2>&1 | tee "$log"
+  local installed
+  installed=$(sed -n 's/^Installing \([^ ]*\).*/+ Installed \1/p' "$log" | notes_from)
+  if ((installed)); then
+    step_title "Installed $(plural "$installed" "Homebrew package")"
+  else
+    step_title "Homebrew packages are up to date"
+  fi
+}
+
+step_claude_code() {
+  if command -v claude >/dev/null 2>&1 || [[ -x $HOME/.local/bin/claude ]]; then
+    step_title "Claude Code is installed"
+    return
+  fi
   curl -fsSL https://claude.ai/install.sh | bash
+  step_title "Installed Claude Code"
+}
+
+step_link() {
+  local preference=$1 output linked backed_up captured
+  output=$(reconcile "$preference")
+  linked=$(grep -c '^linked ' <<<"$output" || true)
+  backed_up=$(grep -c '^backed up ' <<<"$output" || true)
+  captured=$(grep -c '^captured ' <<<"$output" || true)
+  mkdir -p "$HOME/.local/bin"
+  ln -sfn "$DOT_REPO/bin/dot" "$HOME/.local/bin/dot"
+  if ((backed_up)); then
+    step_note ". Moved $(plural "$backed_up" "file") that were in the way to ${BACKUP_DIR/#$HOME/\~}"
+  fi
+  if ((captured)); then
+    step_note "+ Started syncing $(plural "$captured" "file") that were only on this machine"
+  fi
+  if ((linked)); then
+    step_title "Linked $(plural "$linked" "file") into your home folder"
+  else
+    step_title "Your home folder already uses the repo's files"
+  fi
+}
+
+step_codex_settings() {
+  agent_config codex-restore
+  if [[ -s $STEP_NOTES_FILE ]]; then
+    : >"$STEP_NOTES_FILE"
+    step_title "Applied Codex settings"
+  else
+    step_title "Codex settings are up to date"
+  fi
+}
+
+ask_for_mcp_secrets() {
+  local missing variable server what value
+  missing=$(agent_config mcp-missing)
+  [[ -z $missing ]] && return
+  [[ -t 0 && -t 1 ]] || return 0
+  ui_ask "MCP servers need tokens this machine doesn't have (press Enter to skip one)"
+  while IFS=$'\t' read -r variable server what; do
+    read -rsp "      $server $what: " value </dev/tty
+    echo
+    [[ -n $value ]] && agent_config secret-set "$variable" <<<"$value"
+  done <<<"$missing"
+}
+
+step_mcp_servers() {
+  agent_config mcp-restore
+  if grep -q '^+' "$STEP_NOTES_FILE" 2>/dev/null; then
+    step_title "Added MCP servers"
+  else
+    step_title "MCP servers are up to date"
+  fi
+}
+
+step_fastline() {
+  [[ -x $HOMEBREW_BASH ]] || { echo "Homebrew bash is missing"; return 1; }
+  local before after
+  before=$(stat -f %m "$FASTLINE_DIR/fastline.so" 2>/dev/null || echo 0)
+  make -s -C "$FASTLINE_DIR"
+  after=$(stat -f %m "$FASTLINE_DIR/fastline.so")
+  if [[ $before == "$after" ]]; then step_title "fastline is up to date"; else step_title "Built fastline"; fi
+}
+
+step_login_shell() {
+  [[ -x $HOMEBREW_BASH ]] || { echo "Homebrew bash is missing"; return 1; }
+  grep -qx "$HOMEBREW_BASH" /etc/shells || echo "$HOMEBREW_BASH" | sudo -n tee -a /etc/shells >/dev/null
+  if [[ $(login_shell) == "$HOMEBREW_BASH" ]]; then
+    step_title "Login shell is Homebrew bash"
+    return
+  fi
+  sudo -n chsh -s "$HOMEBREW_BASH" "$USER"
+  step_title "Made Homebrew bash your login shell"
 }
 
 ensure_git_identity() {
@@ -148,128 +255,148 @@ ensure_git_identity() {
   git_repo config user.email "$id+$login@users.noreply.github.com"
 }
 
-ensure_login_shell() {
-  [[ -x $HOMEBREW_BASH ]] || return 0
-  if ! grep -qx "$HOMEBREW_BASH" /etc/shells; then
-    say "Adding $HOMEBREW_BASH to /etc/shells"
-    echo "$HOMEBREW_BASH" | sudo tee -a /etc/shells >/dev/null
-  fi
-  local current
-  current=$(dscl . -read "/Users/$USER" UserShell | awk '{print $2}')
-  if [[ $current != "$HOMEBREW_BASH" ]]; then
-    say "Making $HOMEBREW_BASH the login shell"
-    chsh -s "$HOMEBREW_BASH"
-  fi
-}
-
-build_fastline() {
-  [[ -x $HOMEBREW_BASH ]] || { warn "Homebrew bash is missing; skipping fastline"; return; }
-  make -s -C "$FASTLINE_DIR"
-}
-
-apply_agent_settings() {
-  "${AGENT_CONFIG[@]}" codex-restore
-  "${AGENT_CONFIG[@]}" mcp-restore
-}
-
-capture_agent_settings() {
-  "${AGENT_CONFIG[@]}" codex-capture
-  "${AGENT_CONFIG[@]}" mcp-capture
-}
-
-capture_brewfile() {
-  command -v brew >/dev/null 2>&1 || return 0
-  brew bundle dump --force --file="$DOT_REPO/Brewfile" >/dev/null
-}
-
 refuse_secrets() {
   local files
   files=$(git_repo grep --cached -IlE "$SECRET_PATTERN" || true)
   [[ -z $files ]] && return
   git_repo reset -q
-  die "these files look like they contain secrets, so nothing was committed:
-$files
-Keep secrets in ~/.config/dotfiles/secrets.env or ~/.bash_profile.local instead."
+  echo "These files look like they contain a token, so nothing was saved:"
+  sed 's/^/  /' <<<"$files"
+  echo "Move the token to ~/.config/dotfiles/secrets.env or ~/.bash_profile.local."
+  return 1
 }
 
-has_remote() { [[ -n $(git_repo remote) ]]; }
+step_save_local_changes() {
+  reconcile home >/dev/null
+  agent_config codex-capture
+  agent_config mcp-capture
+  command -v brew >/dev/null 2>&1 && brew bundle dump --force --file="$DOT_REPO/Brewfile"
+  git_repo add -A
+  refuse_secrets
+  local count
+  count=$(changes staged | notes_from)
+  if ((count == 0)); then
+    step_title "No changes on this machine"
+    return
+  fi
+  ensure_git_identity
+  git_repo commit -q -m "$1"
+  step_title "Saved $(plural "$count" "change") from this machine"
+}
+
+step_get_remote_changes() {
+  git_repo fetch -q
+  local base count
+  base=$(git_repo merge-base HEAD '@{u}')
+  count=$(changes range "$base" '@{u}' | notes_from)
+  if ! git_repo rebase -q '@{u}'; then
+    local conflicts
+    conflicts=$(git_repo diff --name-only --diff-filter=U)
+    git_repo rebase --abort
+    echo "This machine and another one changed the same lines in:"
+    sed 's/^/  /' <<<"$conflicts"
+    echo "Your change is saved locally. Run 'git -C $DOT_REPO pull --rebase', fix the conflict, then 'dot sync'."
+    return 1
+  fi
+  if ((count)); then
+    step_title "Got $(plural "$count" "change") from your other machines"
+  else
+    step_title "Nothing new from your other machines"
+  fi
+}
+
+step_apply_here() {
+  local output
+  output=$(reconcile home)
+  grep '^linked ' <<<"$output" | sed 's/^linked /+ Linked ~\//' | notes_from >/dev/null || true
+  STEP_NOTES_FILE='' agent_config codex-restore
+  agent_config mcp-restore
+  make -s -C "$FASTLINE_DIR"
+  step_title "Applied them on this machine"
+}
+
+step_push() {
+  git_repo push -q
+  step_title "Pushed to GitHub"
+}
+
+has_upstream() { git_repo rev-parse -q --verify '@{u}' >/dev/null 2>&1; }
 
 cmd_install() {
   local with_brew=1
   [[ ${1-} == --no-brew ]] && with_brew=0
-  ensure_command_line_tools
+  SECONDS=0
+  ui_header "dotfiles" "setting up $(host)"
+  ensure_sudo
   if ((with_brew)); then
-    ensure_homebrew
-    say "Installing Brewfile packages"
-    brew bundle install --no-upgrade --file="$DOT_REPO/Brewfile" || warn "some Brewfile entries failed"
+    ui_step "Installing Homebrew" step_homebrew
+    eval "$(/opt/homebrew/bin/brew shellenv)"
+    ui_step "Installing Homebrew packages" step_brew_bundle || true
   fi
-  ensure_claude_code || warn "Claude Code install failed"
-  say "Linking files"
-  reconcile repo
-  mkdir -p "$HOME/.local/bin"
-  ln -sfn "$DOT_REPO/bin/dot" "$HOME/.local/bin/dot"
-  say "Applying agent settings"
-  apply_agent_settings
-  say "Building fastline"
-  build_fastline
-  ensure_login_shell
+  ui_step "Installing Claude Code" step_claude_code || true
+  ui_step "Linking files into your home folder" step_link repo
+  ui_step "Applying Codex settings" step_codex_settings
+  ask_for_mcp_secrets
+  ui_step "Adding MCP servers" step_mcp_servers || true
+  ui_step "Building fastline" step_fastline || true
+  ui_step "Setting the login shell" step_login_shell || true
   ensure_git_identity
-  mkdir -p "$(dirname "$INSTALLED_MARKER")"
+  mkdir -p "$STATE_DIR"
   date >"$INSTALLED_MARKER"
-  say "Done. Open a new terminal tab."
+  ui_done "Open a new terminal tab to start using it."
 }
 
 cmd_sync() {
-  [[ -f $INSTALLED_MARKER ]] || die "run 'dot install' on this machine first, so the repo's settings are applied before local ones are captured"
-  local message=${1:-"Sync from $(hostname -s)"}
-  say "Capturing local changes"
-  reconcile home
-  capture_agent_settings
-  capture_brewfile
-  git_repo add -A
-  refuse_secrets
-  if git_repo diff --cached --quiet; then
-    echo "nothing new on this machine"
-  else
-    ensure_git_identity
-    git_repo commit -q -m "$message"
-    git_repo show --stat --format='committed: %s' HEAD | sed '$d'
+  SECONDS=0
+  ui_header "dotfiles" "syncing $(host)"
+  [[ -f $INSTALLED_MARKER ]] || die "This machine isn't set up yet" "Run 'dot install' first, so the repo's settings are applied before local ones are saved."
+  ui_step "Looking for changes on this machine" step_save_local_changes "${1:-"Sync from $(host)"}"
+  if has_upstream; then
+    local before
+    before=$(git_repo rev-parse '@{u}')
+    ui_step "Checking GitHub for changes from your other machines" step_get_remote_changes
+    if [[ $(git_repo rev-parse '@{u}') != "$before" ]]; then
+      ask_for_mcp_secrets
+      ui_step "Applying them on this machine" step_apply_here
+    fi
+    if (($(git_repo rev-list --count '@{u}..HEAD'))); then
+      ui_step "Pushing to GitHub" step_push
+    fi
   fi
-  if has_remote; then
-    say "Pulling changes from other machines"
-    git_repo pull -q --rebase || die "the pull hit a conflict; resolve it in $DOT_REPO, then run 'dot sync' again"
-    reconcile home
-    apply_agent_settings
-    build_fastline
-    say "Pushing"
-    git_repo push -q
-  fi
-  say "In sync"
+  ui_done
 }
 
 cmd_status() {
-  git_repo status --short
-  if has_remote; then
-    git_repo fetch -q || true
-    git_repo status -sb | head -1
+  SECONDS=0
+  ui_header "dotfiles" "$(host)"
+  local pending unlinked=0 rel
+  pending=$(changes worktree)
+  if [[ -n $pending ]]; then
+    ui_ok "Not synced yet"
+    ui_details <<<"$pending"
+  else
+    ui_ok "Everything on this machine is synced"
   fi
-  local rel
   while IFS= read -r rel; do
-    is_linked "$rel" || [[ -L $HOME/$rel && -L $HOME_MIRROR/$rel ]] || echo "not linked: ~/$rel"
+    is_linked "$rel" || same_link "$rel" || { ui_detail ". ~/$rel is not linked to the repo"; unlinked=1; }
   done < <(all_paths)
+  ((unlinked)) && ui_line "Run 'dot sync' to fix the links."
+  echo
 }
 
 cmd_track() {
-  (($#)) || die "usage: dot track <path>..."
+  (($#)) || die "Nothing to track" "Usage: dot track <path>..."
   local path rel
   for path in "$@"; do
-    path=$(cd "$(dirname "$path")" && pwd)/$(basename "$path")
-    [[ $path == "$HOME"/* ]] || die "$path is not under \$HOME"
-    rel=${path#"$HOME"/}
     exists "$path" || die "$path does not exist"
+    path=$(cd "$(dirname "$path")" && pwd)/$(basename "$path")
+    [[ $path == "$HOME"/* ]] || die "$path is not in your home folder"
+    rel=${path#"$HOME"/}
     tracked_paths | grep -qxF "$rel" || printf '%s\n' "$rel" >>"$TRACKED_PATHS_FILE"
-    is_linked "$rel" || capture_into_repo "$rel"
+    is_linked "$rel" || capture_into_repo "$rel" >/dev/null
+    ui_ok "Now syncing ~/$rel"
   done
+  ui_line "Run 'dot sync' to push it."
 }
 
 case ${1-} in
@@ -277,7 +404,7 @@ case ${1-} in
   sync) shift; cmd_sync "$@" ;;
   status) cmd_status ;;
   track) shift; cmd_track "$@" ;;
-  build) build_fastline ;;
+  build) ui_step "Building fastline" step_fastline ;;
   path) echo "$DOT_REPO" ;;
   ''|-h|--help|help) usage ;;
   *) usage >&2; exit 2 ;;

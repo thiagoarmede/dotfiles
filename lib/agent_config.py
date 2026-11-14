@@ -9,10 +9,13 @@ mcp-*: Claude Code's user-scoped MCP servers <-> claude/mcp-servers.json. Every 
 and header value is stored in the repo as a ${DOT_...} placeholder; the real value
 lives in ~/.config/dotfiles/secrets.env, which is never committed. Capturing merges
 into the repo (a server missing on this machine is not deleted); restoring adds the
-servers this machine lacks and asks for secrets it does not have yet.
+servers this machine lacks, skipping any whose secrets are not set yet.
+mcp-missing: print "VARIABLE<TAB>server<TAB>what" for each secret mcp-restore lacks.
+secret-set VARIABLE: store the value read from stdin in the secrets file.
+
+Results go to the file named by $STEP_NOTES_FILE when set (see lib/ui.bash), else stdout.
 """
 
-import getpass
 import json
 import os
 import re
@@ -35,6 +38,15 @@ MCP_REPO = REPO / "claude" / "mcp-servers.json"
 SECRETS = HOME / ".config" / "dotfiles" / "secrets.env"
 SECRET_FIELDS = ("env", "headers")
 PLACEHOLDER = re.compile(r"^\$\{([A-Z0-9_]+)\}$")
+
+
+def note(line):
+    notes = os.environ.get("STEP_NOTES_FILE")
+    if notes:
+        with open(notes, "a") as file:
+            file.write(line + "\n")
+    else:
+        print(line)
 
 
 def write_if_changed(path, text, mode=None):
@@ -78,8 +90,7 @@ def codex_capture():
         for header, lines in toml_tables(CODEX_LOCAL.read_text())
         if not is_machine_table(header)
     ]
-    if write_if_changed(CODEX_REPO, join_tables(shared)):
-        print("captured ~/.codex/config.toml")
+    write_if_changed(CODEX_REPO, join_tables(shared))
 
 
 def codex_restore():
@@ -97,7 +108,7 @@ def codex_restore():
     merged.extend((header, [header] + lines) for header, lines in local_keys.items() if header)
     merged.extend((header, lines) for header, lines in local if is_machine_table(header))
     if write_if_changed(CODEX_LOCAL, join_tables(merged), mode=0o600):
-        print("updated ~/.codex/config.toml")
+        note("~ Updated Codex settings")
 
 
 def read_secrets():
@@ -143,44 +154,58 @@ def mcp_capture():
                     config[field][key] = "${%s}" % variable
         servers[name] = config
     write_secrets(secrets)
-    if write_if_changed(MCP_REPO, json.dumps(servers, indent=2, sort_keys=True) + "\n"):
-        print("captured MCP servers")
+    write_if_changed(MCP_REPO, json.dumps(servers, indent=2, sort_keys=True) + "\n")
 
 
-def resolve(name, config, secrets):
+def placeholders(config):
     for field in SECRET_FIELDS:
         for key, value in (config.get(field) or {}).items():
             match = PLACEHOLDER.match(value) if isinstance(value, str) else None
-            if not match:
-                continue
-            variable = match.group(1)
-            if not secrets.get(variable) and sys.stdin.isatty():
-                secrets[variable] = getpass.getpass(
-                    f"MCP server '{name}' needs {field} {key} ({variable}); paste it or press Enter to skip: "
-                )
+            if match:
+                yield field, key, match.group(1)
+
+
+def missing_servers():
+    present = local_servers()
+    return {name: config for name, config in sorted(repo_servers().items()) if name not in present}
+
+
+def mcp_missing():
+    secrets = read_secrets()
+    for name, config in missing_servers().items():
+        for field, key, variable in placeholders(config):
             if not secrets.get(variable):
-                print(f"skipped MCP server '{name}': set {variable} in {SECRETS}")
-                return None
-            config[field][key] = secrets[variable]
-    return config
+                print(f"{variable}\t{name}\t{key} {field[:-1] if field == 'headers' else 'variable'}")
+
+
+def secret_set(variable):
+    secrets = read_secrets()
+    secrets[variable] = sys.stdin.read().strip()
+    write_secrets(secrets)
 
 
 def mcp_restore():
-    present = local_servers()
-    missing = {name: config for name, config in repo_servers().items() if name not in present}
+    missing = missing_servers()
     if not missing:
         return
     claude = shutil.which("claude") or str(HOME / ".local" / "bin" / "claude")
     if not os.access(claude, os.X_OK):
-        print("skipped MCP servers: the claude command is not installed")
+        note(". Skipped MCP servers: Claude Code is not installed")
         return
     secrets = read_secrets()
-    for name, config in sorted(missing.items()):
-        config = resolve(name, config, secrets)
-        if config is None:
+    for name, config in missing.items():
+        unset = [variable for _, _, variable in placeholders(config) if not secrets.get(variable)]
+        if unset:
+            note(f". Skipped MCP server {name}: {', '.join(unset)} is not in {SECRETS}")
             continue
-        subprocess.run([claude, "mcp", "add-json", "-s", "user", name, json.dumps(config)], check=True)
-    write_secrets(secrets)
+        for field, key, variable in placeholders(config):
+            config[field][key] = secrets[variable]
+        subprocess.run(
+            [claude, "mcp", "add-json", "-s", "user", name, json.dumps(config)],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        note(f"+ Added MCP server {name}")
 
 
 COMMANDS = {
@@ -188,9 +213,13 @@ COMMANDS = {
     "codex-restore": codex_restore,
     "mcp-capture": mcp_capture,
     "mcp-restore": mcp_restore,
+    "mcp-missing": mcp_missing,
 }
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2 or sys.argv[1] not in COMMANDS:
+    if sys.argv[1:2] == ["secret-set"] and len(sys.argv) == 3:
+        secret_set(sys.argv[2])
+    elif len(sys.argv) == 2 and sys.argv[1] in COMMANDS:
+        COMMANDS[sys.argv[1]]()
+    else:
         sys.exit(__doc__)
-    COMMANDS[sys.argv[1]]()
