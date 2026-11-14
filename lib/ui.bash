@@ -16,6 +16,7 @@ else
   UI_TTY=0
   C_RESET='' C_BOLD='' C_DIM='' C_GREEN='' C_RED='' C_YELLOW='' C_CYAN=''
 fi
+SECONDS=$(($(date +%s) - ${DOT_STARTED_AT:-$(date +%s)}))
 UI_SPINNER=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
 UI_WORK=$(mktemp -d)
 STEP_LOG=$UI_WORK/log
@@ -48,7 +49,7 @@ ui_detail() {
 ui_details() {
   local line
   while IFS= read -r line; do
-    [[ -n $line ]] && ui_detail "$line"
+    if [[ -n $line ]]; then ui_detail "$line"; fi
   done
 }
 

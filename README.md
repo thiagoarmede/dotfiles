@@ -5,14 +5,10 @@ My shell and agent setup for macOS: a fast bash prompt with inline history sugge
 ## New machine
 
 ```sh
-xcode-select --install          # wait for it to finish
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-/opt/homebrew/bin/brew install gh && /opt/homebrew/bin/gh auth login
-/opt/homebrew/bin/gh repo clone thiagoarmede/dotfiles ~/workspace/dotfiles
-~/workspace/dotfiles/bin/dot install
+curl -fsSL https://raw.githubusercontent.com/thiagoarmede/setup/main/install.sh | bash
 ```
 
-`dot install` installs the Brewfile, links every tracked path into `$HOME` (moving anything already there to `~/.local/state/dotfiles/backups/`), applies the Codex config and MCP servers, builds fastline, installs Claude Code if missing, and makes Homebrew's bash the login shell. It asks for any MCP secrets this machine doesn't have yet.
+The script lives in the public [setup](https://github.com/thiagoarmede/setup) repo, since this one is private. It asks for your Mac password once, installs Homebrew (with the Command Line Tools) and the GitHub CLI, logs you in to GitHub in the browser, clones this repo to `~/workspace/dotfiles`, and runs `dot install`. That installs the Brewfile and Claude Code, links every tracked path into `$HOME` (moving anything already there to `~/.local/state/dotfiles/backups/`), applies the Codex config, asks for MCP tokens this machine doesn't have, builds fastline, and makes Homebrew's bash the login shell. Running it again is safe.
 
 ## Day to day
 

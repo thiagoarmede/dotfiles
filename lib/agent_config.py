@@ -196,7 +196,7 @@ def mcp_restore():
     for name, config in missing.items():
         unset = [variable for _, _, variable in placeholders(config) if not secrets.get(variable)]
         if unset:
-            note(f". Skipped MCP server {name}: {', '.join(unset)} is not in {SECRETS}")
+            note(f". Skipped MCP server {name}: no token yet (run 'dot install' again to add it)")
             continue
         for field, key, variable in placeholders(config):
             config[field][key] = secrets[variable]
