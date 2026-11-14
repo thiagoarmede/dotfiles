@@ -297,7 +297,7 @@ step_save_local_changes() {
   agent_config codex-capture
   agent_config mcp-capture
   agent_config t3-capture
-  packages_changed_since_last_dump && brew bundle dump --force --file="$DOT_REPO/Brewfile"
+  packages_changed_since_last_dump && HOMEBREW_NO_AUTO_UPDATE=1 brew bundle dump --force --file="$DOT_REPO/Brewfile"
   git_repo add -A
   refuse_secrets
   local count
