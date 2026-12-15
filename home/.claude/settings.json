@@ -1,4 +1,25 @@
 {
   "outputStyle": "Concise",
-  "agentPushNotifEnabled": true
+  "tui": "fullscreen",
+  "theme": "auto",
+  "agentPushNotifEnabled": true,
+  "modelSettings": {
+    "claude-fable-5-2": {
+      "effortLevel": "high"
+    }
+  },
+  "deniedMcpServers": [
+    {
+      "serverName": "plugin:design:atlassian"
+    },
+    {
+      "serverName": "plugin:design:slack"
+    },
+    {
+      "serverName": "plugin:design:notion"
+    },
+    {
+      "serverName": "plugin:design:intercom"
+    }
+  ]
 }

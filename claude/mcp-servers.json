@@ -11,6 +11,13 @@
     "type": "http",
     "url": "https://mcp.cloudflare.com/mcp"
   },
+  "paper": {
+    "args": [
+      "mcp"
+    ],
+    "command": "/Users/thiagoarmede/.paper/bin/paper",
+    "type": "stdio"
+  },
   "pierre-finance": {
     "headers": {
       "Authorization": "${DOT_PIERRE_FINANCE_AUTHORIZATION}"

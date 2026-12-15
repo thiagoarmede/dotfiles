@@ -24,8 +24,8 @@ fi
 
 # Google Cloud SDK
 case ":$PATH:" in
-  *":$HOME/.hermes/google-cloud-sdk/bin:"*) ;;
-  *) [[ -d $HOME/.hermes/google-cloud-sdk/bin ]] && export PATH="$HOME/.hermes/google-cloud-sdk/bin:$PATH" ;;
+  *":$HOME/google-cloud-sdk/bin:"*) ;;
+  *) [[ -d $HOME/google-cloud-sdk/bin ]] && export PATH="$HOME/google-cloud-sdk/bin:$PATH" ;;
 esac
 
 # pnpm
@@ -54,3 +54,7 @@ fi
 
 # Pace dev builds keep one code signature across rebuilds (app/scripts/mac-dev)
 export MAC_APP_SIGN="Pace Dev"
+
+# bun
+export BUN_INSTALL="$HOME/.bun"
+export PATH="$BUN_INSTALL/bin:$PATH"
