@@ -44,3 +44,6 @@ if [[ $BASH == /opt/homebrew/* && -f ~/.config/bash/fastline/fastline.so ]] && e
   bind '"\C-j": fastline-accept-line'
   bind '"\C-i": fastline-complete'
 fi
+
+# Unity CLI
+if [ -f "/Users/thiagoarmede/.unity/env" ]; then . "/Users/thiagoarmede/.unity/env"; fi

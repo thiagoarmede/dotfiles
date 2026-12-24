@@ -58,3 +58,6 @@ export MAC_APP_SIGN="Pace Dev"
 # bun
 export BUN_INSTALL="$HOME/.bun"
 export PATH="$BUN_INSTALL/bin:$PATH"
+
+# Unity CLI
+if [ -f "/Users/thiagoarmede/.unity/env" ]; then . "/Users/thiagoarmede/.unity/env"; fi
