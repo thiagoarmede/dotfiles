@@ -61,3 +61,6 @@ export PATH="$BUN_INSTALL/bin:$PATH"
 
 # Unity CLI
 if [ -f "/Users/thiagoarmede/.unity/env" ]; then . "/Users/thiagoarmede/.unity/env"; fi
+
+# Blood
+export PATH="$HOME/.blood/bin:$PATH"
